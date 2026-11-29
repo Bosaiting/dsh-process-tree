@@ -93,6 +93,56 @@ async function aligned(page){const value=await page.evaluate(()=>checkAlignment(
 (async()=>{
   const browser=await chromium.launch({headless:true,...(process.env.DSH_CHROMIUM_EXECUTABLE?{executablePath:process.env.DSH_CHROMIUM_EXECUTABLE}:{})});
   try{
+    await test('reasoning rows with nested disclosure states grow without covering the next tool row', async () => {
+      for (const style of ['quiet', 'classic', 'botanical', 'code']) {
+        const {page, context, errors} = await fixture(browser, {style, calls: 3})
+        try {
+          await page.evaluate(() => {
+            const process = document.querySelector('[data-step-process-content]')
+            const reasoning = document.createElement('div')
+            reasoning.dataset.variant = 'think'
+            reasoning.innerHTML = '<div><button data-disclosure-row aria-expanded="false">Test reasoning</button><div class="reasoning-body" hidden style="height:155px">Recorded reasoning</div></div>'
+            // Some hosts put the open state on this inner element only.
+            const disclosure = reasoning.firstElementChild
+            const [header, body] = disclosure.children
+            header.onclick = () => {
+              const open = body.hidden
+              body.hidden = !open
+              header.setAttribute('aria-expanded', String(open))
+              if (open) disclosure.dataset.open = 'true'
+              else delete disclosure.dataset.open
+            }
+            process.prepend(reasoning)
+          })
+          await page.evaluate(() => frames())
+          const measure = () => page.evaluate(() => {
+            const row = document.querySelector('[data-variant="think"]')
+            const body = row.querySelector('.reasoning-body').getBoundingClientRect()
+            const tool = row.parentElement.querySelector('[data-chat-flow-kind="tool-call"]').getBoundingClientRect()
+            return {
+              row: row.getBoundingClientRect().height,
+              header: row.querySelector('[data-disclosure-row]').getBoundingClientRect().height,
+              body: body.height,
+              intersectsNext: body.bottom > tool.top + 0.5,
+              toolHeight: tool.height,
+            }
+          })
+          const trigger = page.getByRole('button', {name:'Test reasoning'})
+          const closed = await measure()
+          await trigger.click()
+          await page.evaluate(() => frames())
+          const open = await measure()
+          assert.equal(open.row, closed.header + open.body, style)
+          assert.equal(open.intersectsNext, false, style)
+          assert.equal(open.header, closed.header, style)
+          assert.equal(open.toolHeight, closed.toolHeight, style)
+          await trigger.click()
+          await page.evaluate(() => frames())
+          assert.deepEqual(await measure(), closed, style)
+          assert.deepEqual(errors, [])
+        } finally { await context.close() }
+      }
+    })
     await test('native wheel input does not anchor to moving SVG viewport tiles',async()=>{
       const records=[];
       for(const [style,legacyOptimization] of [['botanical',false],['classic',false],['botanical',true]]){
